@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { importWbbus } from './importWbbus';
 
 const prisma = new PrismaClient();
 
@@ -4629,6 +4630,8 @@ async function main() {
       console.error(`❌ Failed to seed bus ${b.name}:`, e.message);
     }
   }
+
+  await importWbbus(prisma);
 
   console.log('\n============================================');
   console.log(`✅ Seed completed!`);

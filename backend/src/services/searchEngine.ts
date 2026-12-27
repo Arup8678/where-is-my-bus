@@ -1,4 +1,5 @@
 import prisma from '../lib/prisma';
+import { estimateTimes } from './estimateTimes';
 import { LocationEngine } from './locationEngine';
 import { BusStatus } from '../types/shared';
 
@@ -43,16 +44,46 @@ function matchStop(stopObj: any, query: string): boolean {
   return false;
 }
 
+const plain = (s?: string | null) => (s ?? '').toLowerCase().replace(/[()]/g, '').replace(/\s+/g, ' ').trim();
+
+// Stops meant by a query. Exact names win, so that a search for "Rampurhat" does not
+// also match a stop called "Ram"; partial matching is only the fallback.
+function findStopIds(stops: any[], query: string): string[] {
+  const q = plain(query);
+  const names = new Set([q]);
+  for (const aliases of Object.values(STOP_ALIASES)) {
+    if (aliases.includes(q)) aliases.forEach(a => names.add(a));
+  }
+  const exact = stops.filter(s =>
+    // "Durgapur" also covers "Durgapur (Station)"
+    [s.name, s.nameBn, ...s.aliases.map((a: any) => a.alias)].some(
+      n => n && (names.has(plain(n)) || names.has(plain(n.replace(/\(.*\)/, ''))))
+    )
+  );
+  return (exact.length ? exact : stops.filter(s => matchStop(s, query))).map(s => s.id);
+}
+
 export class SearchEngine {
   static async search(from: string, to: string) {
     const qFrom = from.toLowerCase().trim();
     const qTo = to.toLowerCase().trim();
 
-    // Load all active trips with related data
+    const stops = await prisma.stop.findMany({ include: { aliases: true } });
+    const fromIds = new Set(findStopIds(stops, qFrom));
+    const toIds = new Set(findStopIds(stops, qTo));
+    if (!fromIds.size || !toIds.size) return [];
+
+    // Load only the active trips that call at both ends
     const trips = await prisma.trip.findMany({
-      where: { isActive: true },
+      where: {
+        isActive: true,
+        AND: [
+          { stops: { some: { stopId: { in: Array.from(fromIds) } } } },
+          { stops: { some: { stopId: { in: Array.from(toIds) } } } },
+        ],
+      },
       include: {
-        stops: { include: { stop: { include: { aliases: true } } }, orderBy: { sequence: 'asc' } },
+        stops: { include: { stop: true }, orderBy: { sequence: 'asc' } },
         route: { include: { bus: true } },
         delays: { where: { expiresAt: null }, take: 1, orderBy: { setAt: 'desc' } },
       },
@@ -61,8 +92,9 @@ export class SearchEngine {
     const results: any[] = [];
 
     for (const trip of trips) {
-      const fromStops = trip.stops.filter((s: any) => matchStop(s.stop, qFrom));
-      const toStops = trip.stops.filter((s: any) => matchStop(s.stop, qTo));
+      const timetable = estimateTimes(trip.stops);
+      const fromStops = timetable.filter((s: any) => fromIds.has(s.stopId));
+      const toStops = timetable.filter((s: any) => toIds.has(s.stopId));
 
       for (const fs of fromStops) {
         for (const ts of toStops) {
@@ -88,55 +120,38 @@ export class SearchEngine {
               busName: trip.route.bus.name,
               routeName: trip.route.name,
               contactNo: trip.route.bus.contactNo,
+              altName: trip.route.bus.altName,
+              operator: trip.route.bus.operator,
+              busType: trip.route.bus.busType,
+              isAc: trip.route.bus.isAc,
               fromStop: { ...fs, stopName: fs.stop.name, stopNameBn: fs.stop.nameBn },
               toStop: { ...ts, stopName: ts.stop.name, stopNameBn: ts.stop.nameBn },
               status: segmentStatus,
               locationSource: loc.locationSource,
               estimatedLocation: loc.currentLocation,
               delayMinutes,
-              allStops: trip.stops.map((s: any) => ({ ...s, stopName: s.stop.name, stopNameBn: s.stop.nameBn })),
+              allStops: timetable.map((s: any) => ({ ...s, stopName: s.stop.name, stopNameBn: s.stop.nameBn })),
             });
           }
         }
       }
     }
 
-    // Deduplicate by bus (busId) + direction (from → to)
-    const statusPriority = (status: string) => {
-      switch (status) {
-        case BusStatus.COMPLETED:
-          return 5;
-        case BusStatus.DELAYED:
-          return 4;
-        case BusStatus.RUNNING:
-          return 3;
-        case BusStatus.ESTIMATED:
-          return 2;
-        case BusStatus.NOT_STARTED:
-          return 1;
-        default:
-          return 0;
-      }
-    };
-    const dedupMap = new Map<string, any>();
+    // One result per trip: a query such as "Durgapur" can match several stops on the same trip.
+    // Keep the shortest ride, boarding at the last match and leaving at the first.
+    const best = new Map<string, any>();
+    const ride = (r: any) => r.toStop.sequence - r.fromStop.sequence;
     for (const item of results) {
-      const key = `${item.busId || item.busName}-${item.fromStop.stopId || item.fromStop.id}-${item.toStop.stopId || item.toStop.id}`;
-      if (!dedupMap.has(key)) {
-        dedupMap.set(key, item);
-      } else {
-        const existing = dedupMap.get(key);
-        if (
-          statusPriority(item.status) > statusPriority(existing.status) ||
-          (statusPriority(item.status) === statusPriority(existing.status) &&
-            item.fromStop.scheduledTime < existing.fromStop.scheduledTime)
-        ) {
-          dedupMap.set(key, item);
-        }
-      }
+      const existing = best.get(item.tripId);
+      if (!existing || ride(item) < ride(existing)) best.set(item.tripId, item);
     }
-    const uniqueResults = Array.from(dedupMap.values());
 
-    // Sort by earliest departure time
-    return uniqueResults.sort((a, b) => a.fromStop.scheduledTime.localeCompare(b.fromStop.scheduledTime));
+    // Next departure first (India time); buses that already left today come after, unlisted times last
+    const [h, m] = new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata' }).split(':').map(Number);
+    const wait = (r: any) => {
+      const t = r.fromStop.scheduledTime;
+      return t ? (Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) - (h * 60 + m) + 1440) % 1440 : 1440;
+    };
+    return Array.from(best.values()).sort((a, b) => wait(a) - wait(b));
   }
 }

@@ -44,6 +44,7 @@ export interface TripStopInfo {
   stopNameBn?: string | null;
   sequence: number;
   scheduledTime: string;
+  estimated?: boolean; // worked out from distance, not listed in the timetable
   lat?: number | null;
   lng?: number | null;
 }
@@ -53,6 +54,10 @@ export interface BusSearchResult {
   busName: string;
   routeName: string;
   contactNo: string | null;
+  altName?: string | null;
+  operator?: string | null;
+  busType?: string | null;
+  isAc?: boolean | null;
   fromStop: TripStopInfo;
   toStop: TripStopInfo;
   status: string;

@@ -26,6 +26,11 @@ model Bus {
   id        String   @id @default(cuid())
   name      String   @unique
   contactNo String?
+  regNo     String?
+  altName   String?
+  operator  String?
+  busType   String?
+  isAc      Boolean?
   isActive  Boolean  @default(true)
   routes    Route[]
   createdAt DateTime @default(now())

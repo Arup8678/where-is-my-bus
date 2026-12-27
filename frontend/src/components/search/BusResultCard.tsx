@@ -31,6 +31,12 @@ export function BusResultCard({ bus }: BusResultCardProps) {
           <div>
             <h3 className="text-xl font-bold text-slate-900">{bus.busName}</h3>
             <p className="text-sm text-slate-500">{bus.routeName}</p>
+            {(bus.altName || bus.operator || bus.isAc || bus.busType === 'Government') && (
+              <p className="text-xs text-slate-400 mt-1">
+                {[bus.altName, bus.operator, bus.busType === 'Government' && 'Government', bus.isAc && 'AC']
+                  .filter(Boolean).join(' · ')}
+              </p>
+            )}
             {bus.contactNo && (
               <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
                 <Phone className="h-3 w-3" /> {bus.contactNo}
@@ -45,7 +51,7 @@ export function BusResultCard({ bus }: BusResultCardProps) {
           <div className="flex-1">
             <p className="text-sm text-slate-500">{t('from')}</p>
             <p className="font-semibold text-slate-900">{bus?.fromStop?.stopName || 'Origin'}</p>
-            <p className="font-bold text-lg text-accent">{formatTimeAMPM(bus?.fromStop?.scheduledTime)}</p>
+            <p className="font-bold text-lg text-accent">{bus?.fromStop?.estimated && '~'}{formatTimeAMPM(bus?.fromStop?.scheduledTime) || 'Time not listed'}</p>
           </div>
           
           <div className="px-4 text-slate-300 flex-1 text-center">
@@ -57,9 +63,13 @@ export function BusResultCard({ bus }: BusResultCardProps) {
           <div className="flex-1 text-right">
             <p className="text-sm text-slate-500">{t('to')}</p>
             <p className="font-semibold text-slate-900">{bus?.toStop?.stopName || 'Destination'}</p>
-            <p className="font-bold text-lg text-accent">{formatTimeAMPM(bus?.toStop?.scheduledTime)}</p>
+            <p className="font-bold text-lg text-accent">{bus?.toStop?.estimated && '~'}{formatTimeAMPM(bus?.toStop?.scheduledTime) || 'Time not listed'}</p>
           </div>
         </div>
+
+        {(bus?.fromStop?.estimated || bus?.toStop?.estimated) && (
+          <p className="text-xs text-slate-400 mt-2">~ estimated from distance, not a listed time</p>
+        )}
 
         {/* Delay indicator */}
         {(bus?.delayMinutes || 0) > 0 && (
@@ -69,7 +79,7 @@ export function BusResultCard({ bus }: BusResultCardProps) {
         )}
 
         {/* Estimated location / Next Stop */}
-        {bus?.estimatedLocation && (
+        {bus?.estimatedLocation && (bus.status === 'RUNNING' || bus.status === 'DELAYED') && (
           <div className="mt-3 bg-amber-50 p-3 rounded-lg border border-amber-100 flex items-center gap-2">
             <MapPin className="h-4 w-4 text-amber-600 flex-shrink-0" />
             <span className="text-sm text-amber-800">
@@ -134,7 +144,7 @@ export function BusResultCard({ bus }: BusResultCardProps) {
                       {stop.stopName}
                     </span>
                     <span className={`text-sm font-mono ${isFrom || isTo ? 'font-bold text-accent' : 'text-slate-500'}`}>
-                      {formatTimeAMPM(stop.scheduledTime)}
+                      {stop.estimated && '~'}{formatTimeAMPM(stop.scheduledTime) || '—'}
                     </span>
                   </div>
                 </div>
