@@ -1,3 +1,4 @@
+import { estimateTimes } from './estimateTimes';
 import { BusStatus, LocationSource, TripLocationResponse } from '../types/shared';
 
 function parseTimeMins(tStr: string): number {
@@ -55,17 +56,36 @@ export class LocationEngine {
       };
     }
 
-    // Build stops with absolute minutes, handling crossing midnight
+    const timetable = estimateTimes<any>(trip.stops);
+
+    // Build stops with absolute minutes, handling crossing midnight.
+    // A blank scheduledTime means the time is not listed: it is interpolated here for the
+    // position estimate only and is never shown to the user.
     let prevMins = -1;
     let dayOffset = 0;
-    const stops = trip.stops.map((ts: any) => {
-      let scheduledMins = parseTimeMins(ts.scheduledTime);
-      if (prevMins !== -1 && scheduledMins < prevMins) {
+    const known: (number | null)[] = timetable.map((ts: any) => {
+      if (!ts.scheduledTime) return null;
+      let scheduledMins = parseTimeMins(ts.scheduledTime) + dayOffset;
+      while (prevMins !== -1 && scheduledMins < prevMins) {
         dayOffset += 1440; // next day
+        scheduledMins += 1440;
       }
-      scheduledMins += dayOffset;
       prevMins = scheduledMins;
-      return { ...ts, timeMins: scheduledMins + delayMinutes };
+      return scheduledMins;
+    });
+    const timedIdx = known.map((m, i) => (m === null ? -1 : i)).filter(i => i >= 0);
+    const stops = timetable.map((ts: any, i: number) => {
+      let mins = known[i];
+      if (mins === null) {
+        const before = [...timedIdx].reverse().find(j => j < i);
+        const after = timedIdx.find(j => j > i);
+        if (before !== undefined && after !== undefined) {
+          mins = known[before]! + ((known[after]! - known[before]!) * (i - before)) / (after - before);
+        } else {
+          mins = known[(before ?? after)!] ?? 0;
+        }
+      }
+      return { ...ts, timeMins: mins + delayMinutes };
     });
 
     // Adjust current time for trips that span midnight
@@ -74,7 +94,8 @@ export class LocationEngine {
       adjustedNow += 1440;
     }
 
-    if (adjustedNow < stops[0].timeMins) {
+    // With fewer than two listed times there is nothing to estimate a position from
+    if (timedIdx.length < 2 || adjustedNow < stops[0].timeMins) {
       status = BusStatus.NOT_STARTED;
       upcomingStops = stops;
     } else if (adjustedNow >= stops[stops.length - 1].timeMins) {
@@ -154,8 +175,8 @@ export class LocationEngine {
       passedStops: passedStops.map(s => this.mapStop(s)),
       upcomingStops: upcomingStops.map(s => ({
         ...this.mapStop(s),
-        etaMinutes: Math.max(0, s.timeMins - adjustedNow),
-        estimatedArrival: formatMinsToHHMM(s.timeMins)
+        etaMinutes: s.scheduledTime ? Math.max(0, s.timeMins - adjustedNow) : 0,
+        estimatedArrival: s.scheduledTime ? formatMinsToHHMM(s.timeMins) : ''
       })),
       delayMinutes,
       lastUpdated: new Date().toISOString()
@@ -169,7 +190,8 @@ export class LocationEngine {
       stopName: ts.stop?.name || 'Stop',
       stopNameBn: ts.stop?.nameBn || undefined,
       sequence: ts.sequence,
-      scheduledTime: ts.scheduledTime || '00:00',
+      scheduledTime: ts.scheduledTime || '',
+      estimated: !!ts.estimated,
       lat: ts.stop?.lat ?? undefined,
       lng: ts.stop?.lng ?? undefined
     };

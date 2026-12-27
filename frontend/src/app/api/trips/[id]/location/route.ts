@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { LocationEngine } from '@/lib/locationEngine';
+import { LocationEngine } from '../../../../../../../backend/src/services/locationEngine';
 
 export const dynamic = 'force-dynamic';
 

@@ -85,7 +85,7 @@ export default function TrackPage() {
     allTimelineStops.push({
       id: stop.id || `passed-${stop.sequence || Math.random()}`,
       name: stop.stopName || 'Stop',
-      time: formatTimeAMPM(stop.scheduledTime) || '00:00 AM',
+      time: (stop.estimated ? '~' : '') + (formatTimeAMPM(stop.scheduledTime) || 'Time not listed'),
       status: 'passed',
       lat: typeof stop.lat === 'number' ? stop.lat : 0,
       lng: typeof stop.lng === 'number' ? stop.lng : 0
@@ -97,13 +97,13 @@ export default function TrackPage() {
     if (!stop) continue;
     const isNext = i === 0;
     const isLast = i === upcomingStops.length - 1;
-    const sched = formatTimeAMPM(stop.scheduledTime) || '00:00 AM';
+    const sched = (stop.estimated ? '~' : '') + (formatTimeAMPM(stop.scheduledTime) || 'Time not listed');
     const eta = formatTimeAMPM(stop.estimatedArrival || stop.scheduledTime) || sched;
 
     allTimelineStops.push({
       id: stop.id || `upcoming-${stop.sequence || i}`,
       name: stop.stopName || 'Stop',
-      time: `${sched}${eta !== sched ? ` (ETA: ${eta})` : ''}`,
+      time: `${sched}${!stop.estimated && eta !== sched ? ` (ETA: ${eta})` : ''}`,
       status: isLast ? 'destination' : isNext ? 'current' : 'upcoming',
       lat: typeof stop.lat === 'number' ? stop.lat : 0,
       lng: typeof stop.lng === 'number' ? stop.lng : 0
